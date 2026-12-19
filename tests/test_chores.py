@@ -137,3 +137,18 @@ def test_by_status_returns_only_matching_chores_sorted_by_name(chores):
 def test_by_status_rejects_non_status(chores):
     with pytest.raises(TypeError):
         chores.by_status("done")
+
+def test_by_status_separated_by_all(chores):
+    chores.add("Wash dishes")
+    chores.add("Water trees")
+    chores.add("Vacuum bedroom 1")
+    chores.set_status("Water trees", Status.DONE)
+    chores.set_status("Wash dishes", Status.IN_PROGRESS)
+
+    not_started = [c.name for c in chores.by_status(Status.NOT_STARTED)]
+    in_progress = [c.name for c in chores.by_status(Status.IN_PROGRESS)]
+    done = [c.name for c in chores.by_status(Status.DONE)]
+
+    assert not_started == ["Vacuum bedroom 1"]
+    assert in_progress == ["Wash dishes"]
+    assert done == ["Water trees"]
