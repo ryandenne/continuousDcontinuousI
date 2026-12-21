@@ -152,3 +152,15 @@ def test_by_status_separated_by_all(chores):
     assert not_started == ["Vacuum bedroom 1"]
     assert in_progress == ["Wash dishes"]
     assert done == ["Water trees"]
+
+# --- assignee length boundary ------------------------------------------------
+
+def test_assignee_at_64_characters_is_accepted(chores):
+    long_name = "x" * 64
+    chore = chores.add("Water trees", long_name)
+    assert chore.assignee == long_name
+
+
+def test_assignee_over_64_characters_is_rejected(chores):
+    with pytest.raises(ValueError, match="longer than 64"):
+        chores.add("Water trees", "x" * 65)
