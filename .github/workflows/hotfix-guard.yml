@@ -1,0 +1,50 @@
+name: Hotfix guard
+
+# Fails a hotfix PR into main if the hotfix branch was cut from dev instead of main.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check-hotfix-base:
+    name: Check hotfix was branched from main
+    # Only hotfix branches are checked. Normal release PRs (test -> main)
+    # legitimately contain commits that are on dev and not yet on main.
+    if: startsWith(github.head_ref, 'hotfix/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fail if the PR contains commits that are on dev but not on main
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          # Commits this PR would add to main.
+          git rev-list "$PR_HEAD" ^origin/main | sort > pr_commits.txt
+
+          # Commits on dev that have not reached main yet (unreleased work).
+          git rev-list origin/dev ^origin/main | sort > dev_only_commits.txt
+
+          # Commits that appear in both lists.
+          comm -12 pr_commits.txt dev_only_commits.txt > overlap.txt
+
+          if [[ -s overlap.txt ]]; then
+            echo "::error::This hotfix contains unreleased commits from dev. Branch hotfixes from main."
+            echo
+            echo "Unreleased dev commits found in this PR:"
+            xargs git log --no-walk --format='  %h %s' < overlap.txt
+            echo
+            echo "Fix: create a new branch from main and cherry-pick only the hotfix commits onto it."
+            exit 1
+          fi
+
+          echo "OK: no dev-only commits in this PR."
