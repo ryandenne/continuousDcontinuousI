@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -105,4 +107,167 @@ def test_unknown_repeat_value_is_rejected(client):
 
 def test_missing_name_is_rejected(client):
     response = client.post("/chores", json={})
+    assert response.status_code == 422
+
+
+# ---- get one chore ----
+
+
+def test_get_one_chore(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.get("/chores/Water trees")
+    assert response.status_code == 200
+    assert response.json()["name"] == "Water trees"
+
+
+def test_get_missing_chore_returns_404_with_message(client):
+    response = client.get("/chores/Water trees")
+    assert response.status_code == 404
+    assert "does not exist" in response.json()["detail"]
+
+
+# ---- change status ----
+
+
+def test_set_status_to_in_progress(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.put("/chores/Water trees/status", json={"status": "In progress"})
+    assert response.status_code == 200
+    assert response.json()["status"] == "In progress"
+    assert client.get("/chores/Water trees").json()["status"] == "In progress"
+
+
+def test_set_status_done_records_the_date(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.put(
+        "/chores/Water trees/status?today=2026-12-21", json={"status": "Done"}
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "Done"
+    assert response.json()["completed_on"] == "2026-12-21"
+
+
+def test_moving_a_done_chore_back_clears_the_date(client):
+    client.post("/chores", json={"name": "Water trees"})
+    client.put("/chores/Water trees/status?today=2026-12-21", json={"status": "Done"})
+    response = client.put("/chores/Water trees/status", json={"status": "Not started"})
+    assert response.json()["completed_on"] is None
+
+
+def test_set_status_on_missing_chore_returns_404(client):
+    response = client.put("/chores/Water trees/status", json={"status": "Done"})
+    assert response.status_code == 404
+    assert "does not exist" in response.json()["detail"]
+
+
+def test_set_status_with_unknown_value_is_rejected(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.put("/chores/Water trees/status", json={"status": "done-ish"})
+    assert response.status_code == 422
+
+
+def test_set_status_with_bad_date_is_rejected(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.put(
+        "/chores/Water trees/status?today=not-a-date", json={"status": "Done"}
+    )
+    assert response.status_code == 422
+
+
+# ---- change assignee ----
+
+
+def test_assign_a_chore(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.put("/chores/Water trees/assignee", json={"assignee": "Ryan"})
+    assert response.status_code == 200
+    assert response.json()["assignee"] == "Ryan"
+    assert client.get("/chores/Water trees").json()["assignee"] == "Ryan"
+
+
+def test_assign_none_text_goes_back_to_unassigned(client):
+    client.post("/chores", json={"name": "Water trees", "assignee": "Ryan"})
+    response = client.put("/chores/Water trees/assignee", json={"assignee": "none"})
+    assert response.json()["assignee"] == "Unassigned"
+
+
+def test_assign_null_goes_back_to_unassigned(client):
+    client.post("/chores", json={"name": "Water trees", "assignee": "Ryan"})
+    response = client.put("/chores/Water trees/assignee", json={"assignee": None})
+    assert response.json()["assignee"] == "Unassigned"
+
+
+def test_assign_missing_chore_returns_404(client):
+    response = client.put("/chores/Water trees/assignee", json={"assignee": "Ryan"})
+    assert response.status_code == 404
+
+
+def test_assign_over_64_characters_is_rejected(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.put("/chores/Water trees/assignee", json={"assignee": "x" * 65})
+    assert response.status_code == 400
+    assert "64" in response.json()["detail"]
+
+
+def test_assign_at_64_characters_is_accepted(client):
+    client.post("/chores", json={"name": "Water trees"})
+    response = client.put("/chores/Water trees/assignee", json={"assignee": "x" * 64})
+    assert response.status_code == 200
+
+
+# ---- reset ----
+
+MONDAY = "2026-12-21"
+TUESDAY = "2026-12-22"
+NEXT_MONDAY = "2026-12-28"
+
+
+def _finish(client, name, repeat, day):
+    client.post("/chores", json={"name": name, "repeat": repeat})
+    client.put(f"/chores/{name}/status?today={day}", json={"status": "Done"})
+
+
+def test_reset_returns_chores_whose_week_has_ended(client):
+    _finish(client, "Clean toilets", "Weekly", MONDAY)
+    response = client.post(f"/chores/reset?today={NEXT_MONDAY}")
+    assert response.status_code == 200
+    assert [chore["name"] for chore in response.json()] == ["Clean toilets"]
+    after = client.get("/chores/Clean toilets").json()
+    assert after["status"] == "Not started"
+    assert after["completed_on"] is None
+
+
+def test_reset_leaves_a_chore_alone_in_the_same_week(client):
+    _finish(client, "Clean toilets", "Weekly", MONDAY)
+    response = client.post(f"/chores/reset?today={TUESDAY}")
+    assert response.json() == []
+    assert client.get("/chores/Clean toilets").json()["status"] == "Done"
+
+
+def test_reset_never_touches_chores_that_do_not_repeat(client):
+    _finish(client, "Paint fence", "None", MONDAY)
+    response = client.post(f"/chores/reset?today={NEXT_MONDAY}")
+    assert response.json() == []
+    assert client.get("/chores/Paint fence").json()["status"] == "Done"
+
+
+def test_reset_lists_reset_chores_sorted_by_name(client):
+    _finish(client, "Water trees", "Weekly", MONDAY)
+    _finish(client, "Clean toilets", "Weekly", MONDAY)
+    response = client.post(f"/chores/reset?today={NEXT_MONDAY}")
+    assert [chore["name"] for chore in response.json()] == [
+        "Clean toilets",
+        "Water trees",
+    ]
+
+
+def test_reset_without_a_date_uses_todays_date(client):
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    _finish(client, "Clean dog bowl", "Daily", yesterday)
+    response = client.post("/chores/reset")
+    assert [chore["name"] for chore in response.json()] == ["Clean dog bowl"]
+
+
+def test_reset_with_bad_date_is_rejected(client):
+    response = client.post("/chores/reset?today=soon")
     assert response.status_code == 422
