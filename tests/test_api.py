@@ -341,3 +341,32 @@ def test_chores_come_back_after_a_restart(client, monkeypatch):
             "completed_on": "2026-12-21",
         }
     ]
+
+
+# ---- the web page ----
+
+
+def test_home_page_is_served_as_html(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "<title>Chores</title>" in response.text
+
+
+def test_home_page_is_set_up_for_phones(client):
+    page = client.get("/").text
+    assert 'name="viewport"' in page
+    assert "width=device-width" in page
+
+
+def test_home_page_never_puts_chore_names_in_as_html(client):
+    # Names are typed by people. The page must only show them as text, so it
+    # must not use innerHTML anywhere.
+    assert "innerHTML" not in client.get("/").text
+
+
+def test_chore_name_with_a_slash_is_rejected(client):
+    response = client.post("/chores", json={"name": "Vacuum / mop"})
+    assert response.status_code == 400
+    assert "/" in response.json()["detail"]
+    assert client.get("/chores").json() == []

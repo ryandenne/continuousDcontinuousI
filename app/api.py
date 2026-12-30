@@ -2,12 +2,17 @@
 
 from contextlib import asynccontextmanager
 from datetime import date
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.chores import ChoreList, ChoreNotFoundError, Repeat, Status
 from app.storage import ChoreStore, db_path
+
+# The web page that people open on their phones.
+PAGE = Path(__file__).parent / "static" / "index.html"
 
 # Where chores are saved. This does not touch the disk until first used.
 store = ChoreStore(db_path())
@@ -72,6 +77,11 @@ def _all_chores():
     return sorted(found, key=lambda chore: chore.name)
 
 
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(PAGE)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -84,6 +94,10 @@ def list_chores():
 
 @app.post("/chores", response_model=ChoreOut, status_code=201)
 def add_chore(body: ChoreIn):
+    # A "/" would break the chore's address (/chores/{name}/status), so the
+    # chore could be added but never changed.
+    if "/" in body.name:
+        raise HTTPException(status_code=400, detail="Chore names cannot contain '/'.")
     try:
         chore = chore_list.add(body.name, body.assignee, body.repeat)
     except ValueError as error:

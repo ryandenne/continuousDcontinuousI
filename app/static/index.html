@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Chores</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Chores">
+  <meta name="theme-color" content="#f4f4f6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
+  <style>
+    :root {
+      --bg: #f4f4f6;
+      --card: #ffffff;
+      --text: #1b1c1f;
+      --muted: #62666d;
+      --border: #d9dbe0;
+      --accent: #1f5fd1;
+      --accent-text: #ffffff;
+      --todo: #eceef2;
+      --progress: #fde7b0;
+      --done: #c9ecd2;
+      --error: #b3261e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111214;
+        --card: #1c1d21;
+        --text: #f0f1f3;
+        --muted: #a1a6ae;
+        --border: #34363c;
+        --accent: #6b9bff;
+        --accent-text: #0b1530;
+        --todo: #2a2c32;
+        --progress: #5a4510;
+        --done: #1d4a2b;
+        --error: #ff8f87;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 17px/1.35 -apple-system, system-ui, "Segoe UI", sans-serif;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right)
+               env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    main { max-width: 640px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 1.7rem; margin: 8px 0 4px; }
+    h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: .05em;
+         color: var(--muted); margin: 28px 0 8px; }
+    #connection { color: var(--error); font-weight: 600; min-height: 1.4em; margin: 0; }
+
+    form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 12px 0; }
+    .row { display: flex; gap: 8px; min-width: 0; }
+    input, select, button {
+      font: inherit;           /* 16px or larger, so iOS does not zoom in on focus */
+      min-height: 48px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 0 12px;
+    }
+    input[type=text] { flex: 1 1 0; width: 0; min-width: 0; }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+    button.secondary { width: 100%; margin-top: 24px; }
+
+    ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    li { background: var(--card); border: 1px solid var(--border);
+         border-radius: 14px; padding: 12px; }
+    .name { font-size: 1.15rem; font-weight: 600; overflow-wrap: anywhere; }
+    .meta { color: var(--muted); font-size: .9rem; margin-top: 2px; }
+    .controls { display: flex; gap: 8px; margin-top: 10px; }
+    .status { flex: 1; }
+    .status[data-status="Not started"] { background: var(--todo); }
+    .status[data-status="In progress"] { background: var(--progress); }
+    .status[data-status="Done"] { background: var(--done); }
+    .controls select { flex: 1; min-width: 0; }
+    .empty { color: var(--muted); padding: 8px 4px; }
+    #message { min-height: 1.4em; margin: 12px 0 0; font-weight: 600; }
+    #message.error { color: var(--error); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Chores</h1>
+    <p id="connection" role="status"></p>
+
+    <form id="add-form">
+      <div class="row">
+        <input id="new-name" type="text" placeholder="New chore" autocomplete="off"
+               aria-label="New chore name">
+        <select id="new-repeat" aria-label="How often it repeats"></select>
+      </div>
+      <button class="primary" type="submit">Add chore</button>
+    </form>
+    <p id="message" role="status"></p>
+
+    <h2 id="todo-heading">To do</h2>
+    <ul id="todo"></ul>
+
+    <h2 id="done-heading">Done</h2>
+    <ul id="done"></ul>
+
+    <button id="reset" class="secondary" type="button">Reset due chores</button>
+    <noscript><p>This page needs JavaScript.</p></noscript>
+  </main>
+
+  <script>
+    // Chore names are typed by people, so they are only ever put on the page as
+    // text (textContent), never as HTML. That keeps odd characters harmless.
+    const PEOPLE = ["Ryan", "Rachel", "Unassigned"];
+    const REPEATS = ["None", "Daily", "Weekly", "Monthly"];
+    const NEXT_STATUS = {
+      "Not started": "In progress",
+      "In progress": "Done",
+      "Done": "Not started",
+    };
+    const REFRESH_MS = 5000;
+
+    let lastSeen = "";
+    let messageTimer = null;
+
+    const byId = (id) => document.getElementById(id);
+
+    function errorText(data, status) {
+      const detail = data && data.detail;
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail) && detail.length) return detail[0].msg;
+      return "Something went wrong (" + status + ").";
+    }
+
+    async function api(method, path, body) {
+      const options = { method: method, headers: {} };
+      if (body !== undefined) {
+        options.headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(path, options);
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(errorText(data, response.status));
+      return data;
+    }
+
+    function chorePath(name, part) {
+      return "/chores/" + encodeURIComponent(name) + "/" + part;
+    }
+
+    function showMessage(text, isError) {
+      const box = byId("message");
+      box.textContent = text;
+      box.className = isError ? "error" : "";
+      clearTimeout(messageTimer);
+      messageTimer = setTimeout(() => { box.textContent = ""; }, 4000);
+    }
+
+    function makeOption(value, selected) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      option.selected = selected;
+      return option;
+    }
+
+    function formatDate(iso) {
+      const day = new Date(iso + "T00:00:00");
+      return day.toLocaleDateString(undefined,
+        { weekday: "short", month: "short", day: "numeric" });
+    }
+
+    function makeCard(chore) {
+      const item = document.createElement("li");
+
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = chore.name;
+      item.appendChild(name);
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      let info = chore.repeat === "None" ? "Does not repeat" : "Repeats " + chore.repeat.toLowerCase();
+      if (chore.completed_on) info += " · done " + formatDate(chore.completed_on);
+      meta.textContent = info;
+      item.appendChild(meta);
+
+      const controls = document.createElement("div");
+      controls.className = "controls";
+
+      const status = document.createElement("button");
+      status.type = "button";
+      status.className = "status";
+      status.dataset.status = chore.status;
+      status.textContent = chore.status;
+      status.setAttribute("aria-label",
+        chore.name + ": " + chore.status + ". Tap to change.");
+      status.addEventListener("click", () => changeStatus(chore));
+      controls.appendChild(status);
+
+      const people = PEOPLE.includes(chore.assignee) ? PEOPLE : PEOPLE.concat([chore.assignee]);
+      const assignee = document.createElement("select");
+      assignee.setAttribute("aria-label", "Assigned to, " + chore.name);
+      people.forEach((person) => assignee.appendChild(makeOption(person, person === chore.assignee)));
+      assignee.addEventListener("change", () => changeAssignee(chore, assignee.value));
+      controls.appendChild(assignee);
+
+      item.appendChild(controls);
+      return item;
+    }
+
+    function fillList(listId, headingId, title, chores, emptyText) {
+      const list = byId(listId);
+      list.replaceChildren();
+      byId(headingId).textContent = title + " (" + chores.length + ")";
+      if (chores.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "empty";
+        empty.style.border = "none";
+        empty.style.background = "none";
+        empty.textContent = emptyText;
+        list.appendChild(empty);
+        return;
+      }
+      chores.forEach((chore) => list.appendChild(makeCard(chore)));
+    }
+
+    function render(chores) {
+      fillList("todo", "todo-heading", "To do",
+        chores.filter((c) => c.status !== "Done"), "Nothing to do.");
+      fillList("done", "done-heading", "Done",
+        chores.filter((c) => c.status === "Done"), "Nothing done yet.");
+    }
+
+    async function load(force) {
+      // Do not rebuild the list while someone has a dropdown open.
+      const active = document.activeElement;
+      if (!force && active && active.tagName === "SELECT") return;
+      try {
+        const chores = await api("GET", "/chores");
+        byId("connection").textContent = "";
+        const snapshot = JSON.stringify(chores);
+        if (snapshot !== lastSeen) {
+          lastSeen = snapshot;
+          render(chores);
+        }
+      } catch (error) {
+        byId("connection").textContent = "Can't reach the server.";
+      }
+    }
+
+    async function changeStatus(chore) {
+      try {
+        await api("PUT", chorePath(chore.name, "status"),
+          { status: NEXT_STATUS[chore.status] });
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+      load(true);
+    }
+
+    async function changeAssignee(chore, person) {
+      try {
+        await api("PUT", chorePath(chore.name, "assignee"), { assignee: person });
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+      load(true);
+    }
+
+    byId("add-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = byId("new-name");
+      const name = input.value.trim();
+      if (!name) return;
+      try {
+        await api("POST", "/chores", { name: name, repeat: byId("new-repeat").value });
+        input.value = "";
+        showMessage("Added " + name + ".", false);
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+      load(true);
+    });
+
+    byId("reset").addEventListener("click", async () => {
+      try {
+        const reset = await api("POST", "/chores/reset");
+        showMessage(reset.length === 0
+          ? "Nothing is due for a reset."
+          : "Reset " + reset.length + (reset.length === 1 ? " chore." : " chores."), false);
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+      load(true);
+    });
+
+    REPEATS.forEach((repeat) => byId("new-repeat").appendChild(makeOption(repeat, repeat === "None")));
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") load(true);
+    });
+    setInterval(load, REFRESH_MS);
+    load(true);
+  </script>
+</body>
+</html>
