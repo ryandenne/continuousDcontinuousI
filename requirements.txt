@@ -1,1 +1,6 @@
 pytest>=9.0
+
+
+fastapi>=0.170
+uvicorn>=0.58
+httpx>=0.29
