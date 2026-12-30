@@ -77,7 +77,7 @@ def test_get_missing_chore_raises(chores):
 
 
 def test_assign_missing_chore_raises(chores):
-    with pytest.raises(ChoreNotFoundError, match="must be added to the list"):
+    with pytest.raises(ChoreNotFoundError, match="Add it to the list first."):
         chores.assign("Nope", "Ryan")
 
 
