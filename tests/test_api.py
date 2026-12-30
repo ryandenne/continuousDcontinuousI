@@ -5,12 +5,14 @@ from fastapi.testclient import TestClient
 
 from app import api
 from app.chores import ChoreList, Status
+from app.storage import ChoreStore
 
 
 @pytest.fixture
-def client(monkeypatch):
-    """A test client with a fresh, empty chore list for every test."""
+def client(monkeypatch, tmp_path):
+    """A test client with an empty chore list and its own temporary database."""
     monkeypatch.setattr(api, "chore_list", ChoreList())
+    monkeypatch.setattr(api, "store", ChoreStore(tmp_path / "chores.db"))
     return TestClient(api.app)
 
 
@@ -271,3 +273,71 @@ def test_reset_without_a_date_uses_todays_date(client):
 def test_reset_with_bad_date_is_rejected(client):
     response = client.post("/chores/reset?today=soon")
     assert response.status_code == 422
+
+
+# ---- saving to the database ----
+
+
+def _saved():
+    """What is currently in the database, as {name: chore}."""
+    return {chore.name: chore for chore in _load_saved()}
+
+
+def _load_saved():
+    loaded = api.store.load()
+    return [chore for status in Status for chore in loaded.by_status(status)]
+
+
+def test_added_chore_is_saved(client):
+    client.post("/chores", json={"name": "Water trees", "repeat": "Weekly"})
+    assert "Water trees" in _saved()
+
+
+def test_status_change_is_saved(client):
+    client.post("/chores", json={"name": "Water trees"})
+    client.put("/chores/Water trees/status?today=2026-12-21", json={"status": "Done"})
+    saved = _saved()["Water trees"]
+    assert saved.status == Status.DONE
+    assert saved.completed_on.isoformat() == "2026-12-21"
+
+
+def test_assignee_change_is_saved(client):
+    client.post("/chores", json={"name": "Water trees"})
+    client.put("/chores/Water trees/assignee", json={"assignee": "Ryan"})
+    assert _saved()["Water trees"].assignee == "Ryan"
+
+
+def test_reset_is_saved(client):
+    client.post("/chores", json={"name": "Clean toilets", "repeat": "Weekly"})
+    client.put("/chores/Clean toilets/status?today=2026-12-21", json={"status": "Done"})
+    client.post("/chores/reset?today=2026-12-28")
+    saved = _saved()["Clean toilets"]
+    assert saved.status == Status.NOT_STARTED
+    assert saved.completed_on is None
+
+
+def test_a_rejected_request_does_not_change_the_database(client):
+    client.post("/chores", json={"name": "Water trees"})
+    client.post("/chores", json={"name": "Water trees"})  # duplicate, rejected
+    client.put("/chores/Water trees/assignee", json={"assignee": "x" * 65})  # rejected
+    saved = _saved()
+    assert list(saved) == ["Water trees"]
+    assert saved["Water trees"].assignee == "Unassigned"
+
+
+def test_chores_come_back_after_a_restart(client, monkeypatch):
+    client.post("/chores", json={"name": "Water trees", "assignee": "Ryan"})
+    client.put("/chores/Water trees/status?today=2026-12-21", json={"status": "Done"})
+    # Simulate a restart: the in-memory list is lost, then the app starts up.
+    monkeypatch.setattr(api, "chore_list", ChoreList())
+    with TestClient(api.app) as restarted:
+        chores = restarted.get("/chores").json()
+    assert chores == [
+        {
+            "name": "Water trees",
+            "status": "Done",
+            "assignee": "Ryan",
+            "repeat": "None",
+            "completed_on": "2026-12-21",
+        }
+    ]
