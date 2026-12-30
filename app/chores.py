@@ -122,7 +122,7 @@ class ChoreList:
         if name not in self._chores:
             raise ChoreNotFoundError(
                 f"Chore '{name}' does not exist. "
-                "Chore must be added to the list first."
+                f"Add it to the list first."
             )
         return self._chores[name]
 
