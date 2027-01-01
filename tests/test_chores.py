@@ -365,3 +365,6 @@ def test_reset_due_with_a_date_before_completion_does_nothing(chores):
     assert chores.reset_due(sunday_before) == []
     assert chores.get("Weekly chore").status == Status.DONE
     assert chores.get("Weekly chore").completed_on == MONDAY
+
+def test_ci_should_fail_on_purpose():
+    assert 1 == 2
